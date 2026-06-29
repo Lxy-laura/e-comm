@@ -1,13 +1,13 @@
 package utils
 
 import (
-	"campus-bus/config"
 	"errors"
-	"log"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 )
+
+var jwtSecret = []byte("your-secret-key") // 应该从环境变量获取
 
 type Claims struct {
 	UserID   uint   `json:"user_id"`
@@ -16,39 +16,36 @@ type Claims struct {
 	jwt.RegisteredClaims
 }
 
+// GenerateToken 生成 JWT token
 func GenerateToken(userID uint, username, role string) (string, error) {
-	// 将 expire 从 int 转换为 time.Duration（秒）
-	expireDuration := time.Duration(config.Conf.JWT.Expire) * time.Second
-	expireTime := time.Now().Add(expireDuration)
-
-	claims := Claims{
+	claims := &Claims{
 		UserID:   userID,
 		Username: username,
 		Role:     role,
 		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(expireTime),
-			Issuer:    "campus-bus",
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * time.Hour)),
+			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString([]byte(config.Conf.JWT.Secret))
+	return token.SignedString(jwtSecret)
 }
 
-// 文件路径: campus-bus/utils/jwt.go
+// ParseToken 解析 JWT token
 func ParseToken(tokenString string) (*Claims, error) {
-	log.Printf("Attempting to parse token: %s", tokenString)
-	token, err := jwt.ParseWithClaims(tokenString, &Claims{}, func(token *jwt.Token) (interface{}, error) {
-		// 临时硬编码 secret
-		return []byte("campus_bus_secret_key_2024"), nil
+	claims := &Claims{}
+	token, err := jwt.ParseWithClaims(tokenString, claims, func(token *jwt.Token) (interface{}, error) {
+		return jwtSecret, nil
 	})
+
 	if err != nil {
-		log.Printf("JWT Parse Error: %v", err)
 		return nil, err
 	}
-	if claims, ok := token.Claims.(*Claims); ok && token.Valid {
-		return claims, nil
+
+	if !token.Valid {
+		return nil, errors.New("invalid token")
 	}
-	log.Printf("Invalid Token Claims")
-	return nil, errors.New("invalid token")
+
+	return claims, nil
 }

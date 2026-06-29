@@ -1,55 +1,97 @@
-// 文件路径: routes/router.go
 package routes
 
 import (
 	"campus-bus/controller"
 	"campus-bus/middleware"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
 
+	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 )
+
+func spaMiddleware(staticPath string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if len(c.Request.URL.Path) >= 4 && c.Request.URL.Path[:4] == "/api" {
+			c.Next()
+			return
+		}
+
+		filePath := filepath.Join(staticPath, c.Request.URL.Path)
+		if _, err := os.Stat(filePath); os.IsNotExist(err) {
+			c.File(filepath.Join(staticPath, "index.html"))
+			c.Abort()
+			return
+		}
+
+		c.Next()
+	}
+}
 
 func SetupRouter() *gin.Engine {
 	r := gin.Default()
 	r.Use(gin.Recovery())
 
-	// 公开接口（不需要登录）
+	// ✅ CORS 跨域配置
+	r.Use(cors.New(cors.Config{
+		AllowOrigins:     []string{"http://localhost:5173", "http://localhost:8080"},
+		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization"},
+		ExposeHeaders:    []string{"Content-Length"},
+		AllowCredentials: true,
+		MaxAge:           12 * time.Hour,
+	}))
+
+	staticPath := "./frontend/dist"
+	if _, err := os.Stat(staticPath); err == nil {
+		r.Use(spaMiddleware(staticPath))
+		r.Static("/assets", filepath.Join(staticPath, "assets"))
+		r.StaticFile("/favicon.svg", filepath.Join(staticPath, "favicon.svg"))
+		r.StaticFile("/icons.svg", filepath.Join(staticPath, "icons.svg"))
+		r.GET("/", func(c *gin.Context) {
+			c.File(filepath.Join(staticPath, "index.html"))
+		})
+	}
+
 	public := r.Group("/api/v1")
 	{
 		public.POST("/register", controller.Register)
 		public.POST("/login", controller.Login)
 
-		// 公开查询接口
 		public.GET("/routes", controller.GetRoutes)
 		public.GET("/schedules", controller.GetSchedules)
 		public.GET("/stops", controller.GetStops)
 	}
 
-	// 需要登录的接口
 	protected := r.Group("/api/v1")
 	protected.Use(middleware.JWTAuthMiddleware())
 	{
-		// 获取用户信息
-		protected.GET("/users/profile", func(c *gin.Context) {
-			username, _ := c.Get("username")
-			c.JSON(200, gin.H{"username": username})
-		})
+		protected.GET("/users/profile", controller.GetProfile)
 
-		// 管理员专属接口（需要 Casbin 权限验证）
 		adminOnly := protected.Group("")
 		adminOnly.Use(middleware.CasbinMiddleware())
 		{
-			// ===== 路线管理 =====
-			adminOnly.POST("/routes", controller.CreateRoute)       // 创建路线
-			adminOnly.DELETE("/routes/:id", controller.DeleteRoute) // 删除路线
+			adminOnly.POST("/routes", controller.CreateRoute)
+			adminOnly.DELETE("/routes/:id", controller.DeleteRoute)
 
-			// ===== 时刻表管理 =====
-			adminOnly.POST("/schedules", controller.CreateSchedule)       // 创建班次
-			adminOnly.DELETE("/schedules/:id", controller.DeleteSchedule) // 删除班次
+			adminOnly.POST("/schedules", controller.CreateSchedule)
+			adminOnly.DELETE("/schedules/:id", controller.DeleteSchedule)
 
-			// ===== 站点管理 =====
-			adminOnly.POST("/stops", controller.CreateStop)       // 创建站点
-			adminOnly.DELETE("/stops/:id", controller.DeleteStop) // 删除站点
+			adminOnly.POST("/stops", controller.CreateStop)
+			adminOnly.DELETE("/stops/:id", controller.DeleteStop)
 		}
+	}
+
+	if _, err := os.Stat(staticPath); err == nil {
+		r.NoRoute(func(c *gin.Context) {
+			if len(c.Request.URL.Path) < 4 || c.Request.URL.Path[:4] != "/api" {
+				c.File(filepath.Join(staticPath, "index.html"))
+				return
+			}
+			c.JSON(http.StatusNotFound, gin.H{"error": "Not Found"})
+		})
 	}
 
 	return r

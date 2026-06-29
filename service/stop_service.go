@@ -1,4 +1,3 @@
-// 文件路径: campus-bus/service/stop_service.go
 package service
 
 import (
@@ -7,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"time"
 )
 
@@ -31,8 +31,12 @@ func GetAllStops() ([]model.Stop, error) {
 	}
 
 	// 3. 写入 Redis 缓存
-	data, _ := json.Marshal(stops)
-	database.RDB.Set(ctx, cacheKey, data, 10*time.Minute)
+	data, err := json.Marshal(stops)
+	if err != nil {
+		log.Printf("Failed to marshal stops: %v", err)
+	} else if err := database.RDB.Set(ctx, cacheKey, data, 10*time.Minute).Err(); err != nil {
+		log.Printf("Failed to cache stops: %v", err)
+	}
 
 	return stops, nil
 }
@@ -56,8 +60,12 @@ func GetStopsByRouteID(routeID uint) ([]model.Stop, error) {
 		return nil, err
 	}
 
-	data, _ := json.Marshal(stops)
-	database.RDB.Set(ctx, cacheKey, data, 10*time.Minute)
+	data, err := json.Marshal(stops)
+	if err != nil {
+		log.Printf("Failed to marshal stops: %v", err)
+	} else if err := database.RDB.Set(ctx, cacheKey, data, 10*time.Minute).Err(); err != nil {
+		log.Printf("Failed to cache stops: %v", err)
+	}
 
 	return stops, nil
 }
@@ -71,19 +79,20 @@ func CreateStop(stop model.Stop) error {
 	database.RDB.Del(context.Background(), fmt.Sprintf("bus:stops:route:%d", stop.RouteID))
 	return nil
 }
+
+// DeleteStop 删除站点
 func DeleteStop(id uint) error {
-	// 1. 先查站点是否存在，顺便拿到 route_id
+	// 先查询出 routeID 以便清除缓存
 	var stop model.Stop
 	if err := database.DB.First(&stop, id).Error; err != nil {
 		return err
 	}
 
-	// 2. 删除站点
 	if err := database.DB.Delete(&model.Stop{}, id).Error; err != nil {
 		return err
 	}
 
-	// 3. 清除相关缓存
+	// 清除相关缓存
 	database.RDB.Del(context.Background(), "bus:stops:all")
 	database.RDB.Del(context.Background(), fmt.Sprintf("bus:stops:route:%d", stop.RouteID))
 

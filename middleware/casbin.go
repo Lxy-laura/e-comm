@@ -19,6 +19,12 @@ func InitCasbin() {
 
 func CasbinMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// ✅ 跳过 OPTIONS 预检请求
+		if c.Request.Method == "OPTIONS" {
+			c.Next()
+			return
+		}
+
 		sub, exists := c.Get("role")
 		if !exists {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Role not found"})
@@ -29,7 +35,7 @@ func CasbinMiddleware() gin.HandlerFunc {
 		obj := c.Request.URL.Path
 		act := c.Request.Method
 
-		// Casbin 匹配
+		// ✅ 使用 Enforce 进行权限检查（model 中已配置 keyMatch2）
 		ok, err := CasbinEnforcer.Enforce(sub.(string), obj, act)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Casbin error"})
